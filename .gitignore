@@ -1,0 +1,23 @@
+# Build output
+target/
+build/
+out/
+
+# Logs
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+
+# OS
+.DS_Store
+
+# Maven
+.mvn/wrapper/maven-wrapper.jar
+
+# Env / secrets
+*.env
+.env

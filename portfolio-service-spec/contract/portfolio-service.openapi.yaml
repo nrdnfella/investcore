@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: InvestCore Portfolio Service
+  version: 0.1.0
+  description: >
+    Контракт сервиса управления портфелями и позициями.
+    Этот файл — ИСТОЧНИК ИСТИНЫ для формы API. Реализация проверяется
+    против него contract-тестом; расхождение = красный гейт.
+
+servers:
+  - url: http://localhost:8080
+    description: local
+
+paths:
+  /portfolios:
+    post:
+      operationId: createPortfolio
+      summary: Создать портфель
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePortfolioRequest" }
+      responses:
+        "201":
+          description: Портфель создан
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Portfolio" }
+        "400":
+          description: Ошибка валидации
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    get:
+      operationId: listPortfolios
+      summary: Список портфелей (пагинация)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Страница портфелей
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortfolioPage" }
+
+  /portfolios/{portfolioId}:
+    parameters:
+      - { name: portfolioId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getPortfolio
+      summary: Получить портфель по id
+      responses:
+        "200":
+          description: Портфель
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Portfolio" }
+        "404":
+          description: Не найден (или soft-deleted)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+
+  /portfolios/{portfolioId}/positions:
+    parameters:
+      - { name: portfolioId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: addPosition
+      summary: Добавить позицию (buy) — пересчитывает среднюю цену
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddPositionRequest" }
+      responses:
+        "200":
+          description: Позиция создана или агрегирована в существующую
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Position" }
+        "400":
+          description: Ошибка валидации
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: Портфель не найден
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+    get:
+      operationId: listPositions
+      summary: Позиции портфеля
+      responses:
+        "200":
+          description: Список позиций
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Position" }
+
+components:
+  schemas:
+
+    # Деньги/цены — СТРОКА с десятичным паттерном, не number.
+    # JSON number = float => потеря точности. В финсистеме это недопустимо.
+    # Сопоставляется с BigDecimal на бэке и NUMERIC(19,4) в БД.
+    Decimal:
+      type: string
+      pattern: '^-?\d{1,15}(\.\d{1,4})?$'
+      example: "10.5000"
+
+    CreatePortfolioRequest:
+      type: object
+      additionalProperties: false
+      required: [name, baseCurrency]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        baseCurrency:
+          type: string
+          pattern: '^[A-Z]{3}$'   # ISO 4217
+          example: "RUB"
+
+    Portfolio:
+      type: object
+      required: [id, name, baseCurrency, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        baseCurrency: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PortfolioPage:
+      type: object
+      required: [content, page, size, totalElements]
+      properties:
+        content:
+          type: array
+          items: { $ref: "#/components/schemas/Portfolio" }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+
+    AddPositionRequest:
+      type: object
+      additionalProperties: false
+      required: [instrument, quantity, price]
+      properties:
+        instrument:
+          type: string
+          minLength: 1
+          maxLength: 32           # тикер/ISIN
+        quantity:
+          $ref: "#/components/schemas/Decimal"   # > 0, см. инвариант DATA-3
+        price:
+          $ref: "#/components/schemas/Decimal"   # >= 0
+
+    Position:
+      type: object
+      required: [id, instrument, quantity, avgPrice]
+      properties:
+        id: { type: string, format: uuid }
+        instrument: { type: string }
+        quantity: { $ref: "#/components/schemas/Decimal" }
+        avgPrice:
+          $ref: "#/components/schemas/Decimal"
+          description: "Средневзвешенная цена, NUMERIC(19,4), HALF_UP"
+
+    # RFC 9457 / 7807 — единый формат ошибок. Гейт для @RestControllerAdvice.
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
